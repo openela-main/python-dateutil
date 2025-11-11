@@ -1,31 +1,39 @@
 %global modname dateutil
 
 Name:           python-%{modname}
-Version:        2.8.1
-Release:        7%{?dist}
+Version:        2.9.0.post0
+Release:        1%{?dist}
 Epoch:          1
 Summary:        Powerful extensions to the standard datetime module
 
-License:        BSD
+# According to the LICENSE file:
+# - Apache-2.0 applies to all contributions after 2017-12-01, as well as
+#   all contributions that have been re-licensed.
+# - BSD-3-Clause applies to all code, even that also covered by Apache-2.0
+License:        (Apache-2.0 AND BSD-3-Clause) OR BSD-3-Clause
+
 URL:            https://github.com/dateutil/dateutil
-Source:         %{pypi_source}
+Source:         %{pypi_source python-dateutil}
 
-# Mitigate CVE-2007-4559 (tarfile directory traversal).
-# `dateutil.zoneinfo.rebuild` handles "pure data" tarballs,
-# here we disable tar features that are potentially unsafe.
-# Submitted upstream, but rejected because they're removing this
-# code entirely.
-# BZ: https://bugzilla.redhat.com/show_bug.cgi?id=2203905
-Patch1:         https://github.com/dateutil/dateutil/pull/1295.patch
-
-# Disable tests to avoid pulling in test dependencies on RHEL9
-# Specify --with tests to run the tests e.g. on EPEL
-%bcond_with tests
+# when bootstrapping dateutil-freezegun, we cannot run tests
+# on RHEL, we do not have or want all test dependencies
+%bcond tests %{undefined rhel}
 
 BuildArch:      noarch
-BuildRequires: make
-BuildRequires:  python3-sphinx
-BuildRequires:  python3-sphinx_rtd_theme
+BuildRequires:  python3-devel
+
+# For docs
+BuildRequires:  make
+BuildRequires:  python3dist(sphinx)
+BuildRequires:  python3dist(sphinx-rtd-theme)
+
+# For tests
+%if %{with tests}
+BuildRequires:  python3dist(pytest)
+BuildRequires:  python3dist(freezegun)
+BuildRequires:  python3dist(hypothesis)
+BuildRequires:  python3dist(six)
+%endif
 
 %global _description \
 The dateutil module provides powerful extensions to the standard datetime\
@@ -35,17 +43,7 @@ module available in Python.
 
 %package -n python3-%{modname}
 Summary:        %summary
-BuildRequires:  python3-devel
-BuildRequires:  python3-setuptools
-BuildRequires:  python3-setuptools_scm
-%if %{with tests}
-BuildRequires:  python3-freezegun
-BuildRequires:  python3-hypothesis
-BuildRequires:  python3-pytest
-BuildRequires:  python3-six
-%endif
 Requires:       tzdata
-%{?python_provide:%python_provide python3-%{modname}}
 
 %description -n python3-%{modname}  %_description
 
@@ -54,34 +52,53 @@ Summary: API documentation for python-dateutil
 %description doc
 This package contains %{summary}.
 
+
 %prep
-%autosetup -p1
+%autosetup -p1 -n %{name}-%{version}
+
+# Relax version requirements
+sed -i 's/setuptools_scm<8\.0/setuptools_scm/' pyproject.toml
+# Fix sphinx import
+sed -i "s|os.path.abspath('../')|os.path.abspath('../src/')|" docs/conf.py
+
 iconv --from=ISO-8859-1 --to=UTF-8 NEWS > NEWS.new
 mv NEWS.new NEWS
 
+%generate_buildrequires
+%pyproject_buildrequires
+
+
 %build
-%py3_build
+%pyproject_wheel
 make -C docs html
 
+
 %install
-%py3_install
+%pyproject_install
+%pyproject_save_files %{modname} -l
+
+
+%check
+%pyproject_check_import -e dateutil.tz.win -e dateutil.tzwin
 
 %if %{with tests}
-%check
-%{__python3} -m pytest -W ignore::pytest.PytestUnknownMarkWarning
+%pytest -W ignore::pytest.PytestUnknownMarkWarning
 %endif
 
-%files -n python3-%{modname}
-%license LICENSE
+%files -n python3-%{modname} -f %{pyproject_files}
 %doc NEWS README.rst
-%{python3_sitelib}/%{modname}/
-%{python3_sitelib}/*.egg-info
+
 
 %files doc
 %license LICENSE
 %doc docs/_build/html
 
+
 %changelog
+* Fri Sep 05 2025 Kseniia Nivnia <knivnia@redhat.com> - 2.9.0.post0-1
+- Update to 2.9.0.post0 and revise patches
+  Resolves: RHEL-113228
+
 * Wed Jul 12 2023 Petr Viktorin <pviktori@redhat.com> - 1:2.8.1-7
 - Mitigate CVE-2007-4559 (tarfile directory traversal).
   Resolves: rhbz#2203905
